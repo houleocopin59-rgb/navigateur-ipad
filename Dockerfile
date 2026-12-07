@@ -1,11 +1,12 @@
-FROM ghcr.io/puppeteer/puppeteer:22.0.0
+FROM node:20-alpine
 
-USER root
 WORKDIR /app
-COPY package*.json ./
-RUN npm install
+
+COPY package.json ./
+RUN npm install --omit=dev
+
 COPY . .
 
 EXPOSE 3000
-CMD ["npm", "start"]
 
+CMD ["npm", "start"]
