@@ -1,120 +1,54 @@
-const express = require('express');
-const http = require('http');
-const WebSocket = require('ws');
-const puppeteer = require('puppeteer');
+import express from 'express';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { server as wisp } from '@mercuryworkshop/wisp-js/server';
+import { scramjetPath } from '@mercuryworkshop/scramjet/path';
+import { epoxyPath } from '@mercuryworkshop/epoxy-transport';
+import { baremuxPath } from '@mercuryworkshop/bare-mux/node';
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
-const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const server = createServer(app);
 
-const WIDTH = 640;
-const HEIGHT = 480;
-const MAX_USERS = 2;
-let activeUsers = 0;
+// Exposer les moteurs WebAssembly & Service Worker
+app.use('/scram/', express.static(scramjetPath));
+app.use('/epoxy/', express.static(epoxyPath));
+app.use('/baremux/', express.static(baremuxPath));
 
-app.use(express.static(__dirname));
+// Générer le Service Worker automatiquement
+app.get('/sw.js', (req, res) => {
+  res.setHeader('Content-Type', 'application/javascript');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.send(`
+    importScripts('/scram/scramjet.all.js');
+    const { ScramjetServiceWorker } = $scramjetLoadWorker();
+    const scramjet = new ScramjetServiceWorker();
 
-wss.on('connection', async (ws) => {
-  if (activeUsers >= MAX_USERS) {
-    ws.send(JSON.stringify({ type: 'full' }));
-    ws.close();
-    return;
-  }
-
-  activeUsers++;
-  console.log(`Nouvelle connexion (${activeUsers}/${MAX_USERS})`);
-
-  let browser;
-  try {
-    browser = await puppeteer.launch({
-      headless: 'new',
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-        '--single-process',
-        '--disable-blink-features=AutomationControlled',
-        '--disable-extensions',
-        '--mute-audio'
-      ]
-    });
-
-    const page = await browser.newPage();
-    await page.setViewport({ width: WIDTH, height: HEIGHT });
-
-    await page.evaluateOnNewDocument(() => {
-      Object.defineProperty(navigator, 'webdriver', { get: () => false });
-    });
-
-    await page.setRequestInterception(true);
-    page.on('request', (req) => {
-      const type = req.resourceType();
-      if (type === 'font' || type === 'media') {
-        req.abort();
-      } else {
-        req.continue();
-      }
-    });
-
-    page.on('domcontentloaded', async () => {
-      await page.addStyleTag({
-        content: '*, *::before, *::after { animation: none !important; transition: none !important; }'
-      }).catch(() => {});
-    });
-
-    const client = await page.createCDPSession();
-    await client.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 35,
-      maxWidth: WIDTH,
-      maxHeight: HEIGHT,
-      everyNthFrame: 3
-    });
-
-    client.on('Page.screencastFrame', async ({ data, sessionId }) => {
-      if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount === 0) {
-        ws.send(JSON.stringify({ type: 'frame', image: data }));
-      }
-      try {
-        await client.send('Page.screencastFrameAck', { sessionId });
-      } catch (e) {}
-    });
-
-    page.goto('https://duckduckgo.com', { waitUntil: 'domcontentloaded' }).catch(() => {});
-
-    ws.on('message', async (message) => {
-      const data = JSON.parse(message);
-      try {
-        if (data.type === 'navigate') {
-          await page.goto(data.url, { waitUntil: 'domcontentloaded' });
-        } else if (data.type === 'tap') {
-          const x = Math.round(data.x * WIDTH);
-          const y = Math.round(data.y * HEIGHT);
-          await page.mouse.move(x, y);
-          await page.mouse.click(x, y, { delay: 30 });
-        } else if (data.type === 'scroll') {
-          await page.mouse.wheel({ deltaY: data.deltaY * 3 });
-        } else if (data.type === 'type') {
-          await page.keyboard.sendCharacter(data.text);
-        } else if (data.type === 'key') {
-          await page.keyboard.press(data.key);
+    self.addEventListener('fetch', (event) => {
+      event.respondWith((async () => {
+        await scramjet.loadConfig();
+        if (scramjet.route(event)) {
+          return scramjet.fetch(event);
         }
-      } catch (err) {}
+        return fetch(event.request);
+      })());
     });
+  `);
+});
 
-  } catch (err) {
-    console.error('Erreur navigateur:', err);
+app.get('/', (req, res) => {
+  res.sendFile(join(__dirname, 'index.html'));
+});
+
+// Tunnel WebSocket Wisp haute vitesse
+server.on('upgrade', (req, socket, head) => {
+  if (req.url.endsWith('/wisp/')) {
+    wisp.routeRequest(req, socket, head);
+  } else {
+    socket.end();
   }
-
-  ws.on('close', async () => {
-    activeUsers = Math.max(0, activeUsers - 1);
-    console.log(`Déconnexion (${activeUsers}/${MAX_USERS})`);
-    if (browser) {
-      await browser.close().catch(() => {});
-    }
-  });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Serveur actif sur le port ${PORT}`));
+server.listen(PORT, () => console.log(`Proxy Scramjet + Wisp actif sur le port ${PORT}`));
