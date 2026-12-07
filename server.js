@@ -2,8 +2,8 @@ import express from 'express';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { existsSync } from 'node:fs';
 import { server as wisp } from '@mercuryworkshop/wisp-js/server';
+import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { epoxyPath } from '@mercuryworkshop/epoxy-transport';
 import { baremuxPath } from '@mercuryworkshop/bare-mux/node';
 
@@ -11,16 +11,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
 const server = createServer(app);
 
-let scramFolder = join(__dirname, 'node_modules/@mercuryworkshop/scramjet/dist');
-if (!existsSync(scramFolder)) {
-  scramFolder = join(__dirname, 'node_modules/@mercuryworkshop/scramjet');
-}
-
-app.use('/scram/', express.static(scramFolder));
+app.use('/scram/', express.static(scramjetPath));
 app.use('/epoxy/', express.static(epoxyPath));
 app.use('/baremux/', express.static(baremuxPath));
 
-// Service Worker intégré directement
 app.get('/sw.js', (req, res) => {
   res.setHeader('Content-Type', 'application/javascript');
   res.setHeader('Service-Worker-Allowed', '/');
@@ -54,4 +48,4 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Proxy Scramjet + Wisp actif sur le port ${PORT}`));
+server.listen(PORT, () => console.log(`Proxy actif sur le port ${PORT}`));
