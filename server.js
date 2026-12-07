@@ -7,27 +7,45 @@ const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
-const WIDTH = 1024;
-const HEIGHT = 768;
+// Résolution allégée pour gagner en vitesse sur Render Free
+const WIDTH = 820;
+const HEIGHT = 615;
 
 app.use(express.static(__dirname));
 
 wss.on('connection', async (ws) => {
   const browser = await puppeteer.launch({
     headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--single-process'
+    ]
   });
+
   const page = await browser.newPage();
   await page.setViewport({ width: WIDTH, height: HEIGHT, isMobile: true, hasTouch: true });
 
-  const interval = setInterval(async () => {
+  // Flux vidéo natif Chrome (beaucoup plus rapide que screenshot)
+  const client = await page.createCDPSession();
+  await client.send('Page.startScreencast', {
+    format: 'jpeg',
+    quality: 45,
+    maxWidth: WIDTH,
+    maxHeight: HEIGHT,
+    everyNthFrame: 2
+  });
+
+  client.on('Page.screencastFrame', async ({ data, sessionId }) => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'frame', image: data }));
+    }
     try {
-      const screenshot = await page.screenshot({ encoding: 'base64', type: 'jpeg', quality: 55 });
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'frame', image: screenshot }));
-      }
+      await client.send('Page.screencastFrameAck', { sessionId });
     } catch (e) {}
-  }, 80);
+  });
 
   ws.on('message', async (message) => {
     const data = JSON.parse(message);
@@ -47,11 +65,9 @@ wss.on('connection', async (ws) => {
   });
 
   ws.on('close', async () => {
-    clearInterval(interval);
     await browser.close();
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Serveur actif sur le port ${PORT}`));
-
+server.listen(PORT, () => console.log(`Serveur turbo actif sur le port ${PORT}`));
