@@ -39,6 +39,10 @@
 
     async function init() {
       try {
+        if (typeof $scramjetLoadController === 'undefined') {
+          throw new Error('Fichier scramjet.all.js non chargé (vérifie le chemin /scram/)');
+        }
+
         const { ScramjetController } = $scramjetLoadController();
         scramjet = new ScramjetController({
           files: {
