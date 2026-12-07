@@ -9,18 +9,14 @@ const wss = new WebSocket.Server({ server });
 
 const WIDTH = 640;
 const HEIGHT = 480;
-const MAX_USERS = 2; // Limite stricte pour ne pas saturer la RAM gratuite
+const MAX_USERS = 2;
 let activeUsers = 0;
 
 app.use(express.static(__dirname));
 
 wss.on('connection', async (ws) => {
-  // Vérifier s'il reste de la place
   if (activeUsers >= MAX_USERS) {
-    ws.send(JSON.stringify({
-      type: 'full',
-      message: `Serveur complet (${MAX_USERS}/${MAX_USERS} utilisateurs actifs). Réessaie dans quelques minutes ou soutiens le serveur pour augmenter la capacité !`
-    }));
+    ws.send(JSON.stringify({ type: 'full' }));
     ws.close();
     return;
   }
@@ -111,7 +107,6 @@ wss.on('connection', async (ws) => {
     console.error('Erreur navigateur:', err);
   }
 
-  // Libérer la place dès que l'utilisateur ferme l'onglet
   ws.on('close', async () => {
     activeUsers = Math.max(0, activeUsers - 1);
     console.log(`Déconnexion (${activeUsers}/${MAX_USERS})`);
@@ -122,4 +117,4 @@ wss.on('connection', async (ws) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Serveur actif sur le port ${PORT} (Max ${MAX_USERS} utilisateurs)`));
+server.listen(PORT, () => console.log(`Serveur actif sur le port ${PORT}`));
